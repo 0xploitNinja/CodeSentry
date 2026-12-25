@@ -1,0 +1,10 @@
+# CodeSentry - Dependencies
+# Core (required)
+jinja2>=3.1.0
+
+# AI Providers (install only what you need)
+# pip install anthropic        # For Anthropic Claude
+# pip install openai           # For OpenAI GPT-4
+# pip install google-generativeai  # For Google Gemini
+# pip install mistralai        # For Mistral
+# pip install ollama           # For Ollama (local LLMs)

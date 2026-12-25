@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    name: Lint & Syntax Check
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Check syntax (compile all .py files)
+        run: python -m py_compile codesentry.py scanner.py rules.py ai_analyzer.py repo_handler.py report_generator.py
+
+      - name: Verify imports work
+        run: |
+          cd ${{ github.workspace }}
+          python -c "
+          import sys; sys.path.insert(0, '.')
+          from rules import ALL_RULES, EXTENSION_TO_LANGUAGE
+          from scanner import CodeSentryScanner
+          from report_generator import ReportGenerator
+          from repo_handler import RepoHandler
+          print(f'Rules loaded: {len(ALL_RULES)}')
+          print(f'Languages: {len(EXTENSION_TO_LANGUAGE)}')
+          print('All imports OK')
+          "
+
+  self-scan:
+    name: Self-Scan (CodeSentry scans itself)
+    runs-on: ubuntu-latest
+    needs: lint
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run CodeSentry static scan
+        run: python codesentry.py scan --target . --no-ai --format html,json
+
+      - name: Upload scan report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codesentry-self-scan-report
+          path: reports/
+          retention-days: 30
+
+      - name: Check for critical findings
+        run: |
+          if python -c "
+          import json
+          with open('reports/codesentry_report.json') as f:
+              r = json.load(f)
+          critical = r['summary']['critical']
+          print(f'Critical findings: {critical}')
+          exit(1 if critical > 0 else 0)
+          "; then
+            echo '✅ No critical findings'
+          else
+            echo '❌ Critical findings detected — review the report'
+            exit 1
+          fi
+
+  scan-test:
+    name: Scan Test (vulnerable sample)
+    runs-on: ubuntu-latest
+    needs: lint
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create test vulnerable file
+        run: |
+          mkdir -p test_sample
+          cat > test_sample/vuln.py << 'PYEOF'
+          import os, subprocess, sqlite3, hashlib, pickle
+          from flask import Flask, request, render_template_string
+
+          app = Flask(__name__)
+          SECRET = "hardcoded_secret_key_12345"
+
+          @app.route("/users")
+          def get_user():
+              uid = request.args.get("id")
+              conn = sqlite3.connect("app.db")
+              conn.cursor().execute(f"SELECT * FROM users WHERE id = {uid}")
+
+          @app.route("/run")
+          def run_cmd():
+              cmd = request.args.get("cmd")
+              subprocess.run(f"echo {cmd}", shell=True)
+
+          @app.route("/page")
+          def page():
+              return render_template_string(request.args.get("t"))
+
+          def hash_pw(pw):
+              return hashlib.md5(pw.encode()).hexdigest()
+
+          @app.route("/load", methods=["POST"])
+          def load():
+              return str(pickle.loads(request.data))
+          PYEOF
+
+      - name: Run CodeSentry on test sample
+        run: python codesentry.py scan --target ./test_sample --no-ai --format html,json --output reports-test
+
+      - name: Verify findings detected
+        run: |
+          python -c "
+          import json
+          with open('reports-test/codesentry_report.json') as f:
+              r = json.load(f)
+          total = r['summary']['total_findings']
+          crit = r['summary']['critical']
+          high = r['summary']['high']
+          print(f'Total: {total}, Critical: {crit}, High: {high}')
+          assert total >= 5, f'Expected at least 5 findings, got {total}'
+          assert crit >= 1, f'Expected at least 1 critical, got {crit}'
+          print('✅ Detection test passed')
+          "
+
+      - name: Upload test report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codesentry-test-report
+          path: reports-test/
+          retention-days: 30
