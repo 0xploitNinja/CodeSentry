@@ -148,15 +148,34 @@ python3 codesentry.py scan --target ./src --format html,json
 python3 codesentry.py scan --target ./src --fail-on critical,high
 ```
 
-### Environment Variables
+### Environment Variables (`.env` file)
+
+Create a `.env` file in the CodeSentry directory. It's **auto-loaded** on every scan — no need to pass keys as flags:
 
 ```bash
-# .env file (recommended — auto-loaded, git-ignored)
-CODESENTRY_AI_PROVIDER=openai
-CODESENTRY_AI_KEY=your-key-here
-CODESENTRY_TOKEN=github-pat-for-private-repos
+nano .env
+```
 
-# Or export directly
+```env
+# Required for AI analysis
+CODESENTRY_AI_PROVIDER=openai
+CODESENTRY_AI_KEY=your-api-key-here
+
+# Optional: for scanning private repos
+CODESENTRY_TOKEN=your-github-pat-here
+```
+
+Then just run without any key flags:
+
+```bash
+python3 codesentry.py scan --target https://github.com/org/repo
+```
+
+The `.env` file is in `.gitignore` — it will never be committed or pushed.
+
+You can also export keys directly if you prefer:
+
+```bash
 export OPENAI_API_KEY=your-key
 export ANTHROPIC_API_KEY=your-key
 export GOOGLE_API_KEY=your-key
